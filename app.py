@@ -62,7 +62,8 @@ RATING_OPTIONS = [r / 10 for r in range(int(MIN_RATING * 10), int(MAX_RATING * 1
                                         int(RATING_STEP * 10))]
 STATUS_ICONS = {'Bottle': '🫙', 'Decant': '🧪', 'Sample': '🧴', 'Tested': '👃'}
 STATUS_HELP = ("Bottle = possiedi la bottiglia · Decant/Sample = formato ridotto · "
-               "Tested = provato, non posseduto · Nessuno = non ancora provato")
+               "Tested = provato, non posseduto · Nessuno = non ancora provato · "
+               "Rating «Non provato» = nessun voto (anche se lo possiedi)")
 SCATTER_OPTS = {
     'all':            'Tutti i provati',
     'tried_or_owned': 'Con status (Bottle+Decant+Sample+Tested)',
@@ -106,19 +107,23 @@ def clear_add_form():
 
 def check_rating_state(rating, status, watchlist) -> tuple[bool, str | None]:
     """
-    Enforces the rule: not tried ⇔ watchlist-only (rating NaN, status '',
-    watchlist True). A rated entry must count as tried (see ratings.tried()).
+    Keeps rating, status and watchlist consistent. An unrated entry never
+    counts as tried (see ratings.tried()), whatever its status.
+      - Not tried + Tested: contradiction, blocked.
+      - Not tried + Bottle/Decant/Sample: allowed (owned, not smelled yet).
+      - Not tried + no status: stored as a watchlist bookmark.
+      - Rated + no status + watchlist: blocked, it would not count as tried.
     Returns (watchlist to store, Italian error message or None).
     Conflicts are blocked rather than auto-fixed, so no status is silently lost.
     """
     status = str(status or '').strip()
     if rating is None or pd.isna(rating):
+        if status == 'Tested':
+            return bool(watchlist), ("«Non provato» non è compatibile con Status = Tested "
+                                     "(Tested vuol dire che l'hai provato): dagli un voto "
+                                     "oppure cambia lo Status.")
         if status:
-            return bool(watchlist), (
-                f"«Non provato» non è compatibile con Status = {status}. "
-                "Dagli un voto, oppure imposta Status = Nessuno: la voce resterà in watchlist "
-                "come segnalibro (se possiedi un decant/campione non ancora annusato, "
-                "aggiungi lo status quando lo provi).")
+            return bool(watchlist), None
         return True, None
     if not status and watchlist:
         return True, ("Hai dato un voto, ma con Status = Nessuno e 👁 Watchlist la voce "
