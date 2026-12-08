@@ -4,7 +4,7 @@ from recommender import build_personal_profile
 
 LLM_BACKEND = "ollama"  # "claude" oppure "ollama"
 
-OLLAMA_MODEL  = "qwen3.5:9b" #"qwen2.5:14b"
+OLLAMA_MODEL  = "gemma4:12b-it-qat" #"qwen3.5:9b"
 OLLAMA_BASE_URL = "http://localhost:11434/v1"
 CLAUDE_MODEL  = "claude-haiku-4-5-20251001"
 
@@ -33,7 +33,8 @@ def call_llm(prompt: str, max_tokens: int = 8192) -> str:
         resp = client.chat(
             model=OLLAMA_MODEL,
             messages=[{"role": "user", "content": prompt}],
-            think=False
+            think=False,
+            options={"temperature": 0.5, "num_predict": max_tokens}
         )
         return resp.message.content
 
