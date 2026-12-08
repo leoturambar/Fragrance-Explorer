@@ -85,7 +85,7 @@ NOT_TRIED = "Non provato"
 RATING_CHOICES = [NOT_TRIED] + RATING_OPTIONS
 
 
-def rating_select(label_: str, current=7.0, key: str | None = None) -> float | None:
+def rating_select(label_: str, current=None, key: str | None = None) -> float | None:
     """Rating select_slider; returns a float, or None for 'Non provato'.
     A NaN/None current value preselects 'Non provato'."""
     value = NOT_TRIED if current is None or pd.isna(current) else float(current)
@@ -132,6 +132,20 @@ def check_rating_state(rating, status, watchlist) -> tuple[bool, str | None]:
     return bool(watchlist), None
 
 
+def selected_entry(rid, choices: dict):
+    """
+    Row of the entry chosen in an id selectbox, or of the first choice when the
+    selection no longer resolves to an entry (it can drift out of sync with the
+    reloaded CSV after adds, edits or deletes; seen as an IndexError in
+    Arricchisci note). Returns (id, row).
+    """
+    hit = df_ratings[df_ratings['id'] == rid]
+    if rid in choices and not hit.empty:
+        return rid, hit.iloc[0]
+    rid = next(iter(choices))
+    return rid, df_ratings[df_ratings['id'] == rid].iloc[0]
+
+
 def status_icons(row) -> str:
     s = str(row.get('status', '') or '')
     return (STATUS_ICONS.get(s, '')
@@ -145,9 +159,15 @@ def notes_provenance(row) -> str:
         return "⚠️ Nessuna nota olfattiva"
     pyramid = any(str(row.get(c, '')).strip() for c in ('top_notes', 'middle_notes', 'base_notes'))
     tail = '' if pyramid else ' · solo accordi'
+    matched_to = (f" · abbinato a {row['ds_brand']} — {row['ds_name']}"
+                  if row.get('match_status') == 'matched' else '')
     if src == 'web_enriched':
         url = row.get('notes_url', '')
-        return f"🌐 Note da [Fragrantica]({url}){tail}" if url else f"🌐 Note da Fragrantica{tail}"
+        return (f"🌐 Note da [Fragrantica]({url}){tail}" if url
+                else f"🌐 Note da Fragrantica{tail}") + matched_to
+    if src == 'manual':
+        # checked before the dataset match: hand-edited notes override it
+        return f"📝 Note inserite a mano{tail}{matched_to}"
     if row.get('match_status') == 'matched':
         return f"📚 Dataset: {row['ds_brand']} — {row['ds_name']}{tail}"
     return f"📝 Note inserite{tail}"
@@ -809,7 +829,7 @@ with tab_gestione:
                                             key="add_watchlist")
                 new_bottle = wc2.checkbox("⭐ Bottle candidate", help="Ignorato se Status = Bottle",
                                          key="add_bottle")
-                new_rating = rating_select("Rating", key="add_rating")
+                new_rating = rating_select("Rating", current=None, key="add_rating")
             new_comment = st.text_area("Commento",
                                        placeholder="Impressioni, occasioni d'uso, durata…",
                                        key="add_comment")
@@ -856,6 +876,7 @@ with tab_gestione:
         only_pending = st.toggle("Solo da abbinare", value=bool((ms == '').any()),
                                  key="match_only_pending")
         pool = df_ratings[ms == ''] if only_pending else df_ratings
+        match_sel = None   # entry picked above; default target of the manual search
         if pool.empty:
             st.success("Niente da abbinare 🎉")
         else:
@@ -866,7 +887,8 @@ with tab_gestione:
             sel_id = st.selectbox("Profumo", list(match_labels),
                                   format_func=lambda i: match_labels.get(i, i),
                                   key="match_target")
-            row = df_ratings[df_ratings['id'] == sel_id].iloc[0]
+            sel_id, row = selected_entry(sel_id, match_labels)
+            match_sel = sel_id
             st.caption(f"Il tuo voto: {fmt_rating(row['rating'])} · {notes_provenance(row)}")
             render_match_picker(row, "match")
 
@@ -882,16 +904,21 @@ with tab_gestione:
                     st.caption("Nessun risultato.")
                 else:
                     all_labels = {r['id']: label(r) for _, r in df_ratings.iterrows()}
-                    target = st.selectbox("Abbina a quale tuo profumo?", list(all_labels),
+                    ids = list(all_labels)
+                    # Default to the entry selected above, never silently to the first
+                    # row; the key follows that selection so a stale pick is not kept.
+                    target = st.selectbox("Abbina a quale tuo profumo?", ids,
+                                          index=ids.index(match_sel) if match_sel in ids else None,
+                                          placeholder="Scegli il profumo…",
                                           format_func=lambda i: all_labels.get(i, i),
-                                          key="manual_target")
+                                          key=f"manual_target_{match_sel}")
                     for ds_idx, sr in df_search.iterrows():
                         col1, col2 = st.columns([4, 1])
                         n = dataset_notes(sr)
                         col1.caption(f"**{sr['Brand']} — {sr['Perfume']}** | Top: {n['top'] or '—'} | "
                                      f"Cuore: {n['middle'] or '—'} | Fondo: {n['base'] or '—'} | "
                                      f"{n['accords']}")
-                        if col2.button("✓ Usa", key=f"manual_{ds_idx}"):
+                        if col2.button("✓ Usa", key=f"manual_{ds_idx}", disabled=target is None):
                             apply_match(target, sr['Brand'], sr['Perfume'], n)
                             st.toast("Abbinato!")
                             st.rerun()
@@ -912,7 +939,7 @@ with tab_gestione:
             eid = st.selectbox("Profumo", list(enrich_labels),
                                format_func=lambda i: enrich_labels.get(i, i),
                                key="enrich_target")
-            row = df_ratings[df_ratings['id'] == eid].iloc[0]
+            eid, row = selected_entry(eid, enrich_labels)
             st.caption(notes_provenance(row))
             result_key = f"enrich_result_{eid}"
 
