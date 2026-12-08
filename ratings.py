@@ -277,6 +277,33 @@ def tried(df: pd.DataFrame) -> pd.DataFrame:
     return df[~wl_only & df['rating'].notna()]
 
 
+# Particles kept lowercase inside a name ("Eau de Minthe", "Eau d'Orange Verte").
+_LOWER_WORDS = {'de', 'des', 'du', 'di', 'da', 'del', 'della', 'dei', 'la', 'le', 'les',
+                'et', 'e', 'en', 'a', 'à', 'au', 'aux', 'of', 'the', 'and', 'for', 'von', 'van'}
+_LOWER_ELISIONS = ("d'", "l'", "d’", "l’")
+
+
+def tidy_case(text: str) -> str:
+    """
+    Title-cases a brand/name typed entirely in lowercase; any other text is
+    returned as typed (only stripped), so deliberate casing like "YSL" or
+    "L'Homme" is respected.
+    """
+    text = (text or '').strip()
+    if not text or text != text.lower():
+        return text
+    words = []
+    for i, w in enumerate(text.split()):
+        if i and w in _LOWER_WORDS:
+            words.append(w)
+        elif w[:2] in _LOWER_ELISIONS and len(w) > 2:
+            head = w[:2] if i else w[0].upper() + w[1]
+            words.append(head + w[2].upper() + w[3:])
+        else:
+            words.append(w[0].upper() + w[1:])
+    return ' '.join(words)
+
+
 def add_rating(brand: str, name: str, form: str, status: str,
                rating: float | None, comment: str = '',
                bottle_candidate: bool = False, watchlist: bool = False,
@@ -291,8 +318,8 @@ def add_rating(brand: str, name: str, form: str, status: str,
     new_row = {c: '' for c in RATINGS_COLS + NOTE_COLS}
     new_row.update({
         'id':               rid,
-        'brand':            brand.strip(),
-        'name':             name.strip(),
+        'brand':            tidy_case(brand),
+        'name':             tidy_case(name),
         'form':             form,
         'status':           status,
         'watchlist':        bool(watchlist),

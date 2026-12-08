@@ -76,6 +76,57 @@ def fmt_rating(v) -> str:
     return '—' if pd.isna(v) else f"{v:g}"
 
 
+# Rating selector shared by the add and edit forms; its leftmost option means
+# "not tried yet". One control instead of checkbox + slider, so the two can
+# never contradict each other (st.form widgets cannot react before submit).
+# A string sentinel rather than None, which Streamlit reads as "no value".
+NOT_TRIED = "Non provato"
+RATING_CHOICES = [NOT_TRIED] + RATING_OPTIONS
+
+
+def rating_select(label_: str, current=7.0, key: str | None = None) -> float | None:
+    """Rating select_slider; returns a float, or None for 'Non provato'.
+    A NaN/None current value preselects 'Non provato'."""
+    value = NOT_TRIED if current is None or pd.isna(current) else float(current)
+    choice = st.select_slider(label_, options=RATING_CHOICES, value=value, key=key,
+                              format_func=lambda v: v if v == NOT_TRIED else f"{v:g}",
+                              help="Tutto a sinistra = non ancora provato (nessun voto)")
+    return None if choice == NOT_TRIED else float(choice)
+
+
+ADD_FORM_KEYS = ('add_brand', 'add_name', 'add_form', 'add_status', 'add_watchlist',
+                 'add_bottle', 'add_rating', 'add_comment')
+
+
+def clear_add_form():
+    """Resets the Aggiungi form widgets to their defaults on the next run."""
+    for k in ADD_FORM_KEYS:
+        st.session_state.pop(k, None)
+
+
+def check_rating_state(rating, status, watchlist) -> tuple[bool, str | None]:
+    """
+    Enforces the rule: not tried ⇔ watchlist-only (rating NaN, status '',
+    watchlist True). A rated entry must count as tried (see ratings.tried()).
+    Returns (watchlist to store, Italian error message or None).
+    Conflicts are blocked rather than auto-fixed, so no status is silently lost.
+    """
+    status = str(status or '').strip()
+    if rating is None or pd.isna(rating):
+        if status:
+            return bool(watchlist), (
+                f"«Non provato» non è compatibile con Status = {status}. "
+                "Dagli un voto, oppure imposta Status = Nessuno: la voce resterà in watchlist "
+                "come segnalibro (se possiedi un decant/campione non ancora annusato, "
+                "aggiungi lo status quando lo provi).")
+        return True, None
+    if not status and watchlist:
+        return True, ("Hai dato un voto, ma con Status = Nessuno e 👁 Watchlist la voce "
+                      "risulta «non provata». Scegli uno Status (es. Tested) "
+                      "oppure togli la watchlist.")
+    return bool(watchlist), None
+
+
 def status_icons(row) -> str:
     s = str(row.get('status', '') or '')
     return (STATUS_ICONS.get(s, '')
@@ -203,16 +254,28 @@ with tab_lista:
                 },
                 key="table_editor",
             )
-            changes = {}
+            changes, conflicts = {}, []
             for rid in df_table.index:
                 diff = {c: edited.at[rid, c] for c in edit_cols
                         if not (pd.isna(edited.at[rid, c]) and pd.isna(df_table.at[rid, c]))
                         and edited.at[rid, c] != df_table.at[rid, c]}
                 if diff:
+                    if 'rating' in diff and pd.isna(diff['rating']):
+                        diff['rating'] = np.nan   # cleared cell → "not tried"
+                    wl, err = check_rating_state(edited.at[rid, 'rating'],
+                                                 edited.at[rid, 'status'],
+                                                 edited.at[rid, 'watchlist'])
+                    if err:
+                        conflicts.append(f"- **{edited.at[rid, 'brand']} {edited.at[rid, 'name']}**: {err}")
+                    elif wl != bool(edited.at[rid, 'watchlist']):
+                        diff['watchlist'] = wl   # not tried ⇒ kept as watchlist bookmark
                     changes[rid] = diff
+            if conflicts:
+                st.error("Correggi prima queste voci:\n" + "\n".join(conflicts))
             if changes:
                 st.info(f"{len(changes)} voci modificate.")
-                if st.button("💾 Salva modifiche", type="primary", key="table_save"):
+                if st.button("💾 Salva modifiche", type="primary", key="table_save",
+                             disabled=bool(conflicts)):
                     bulk_update(changes)
                     st.session_state.pop('table_editor', None)
                     st.toast("Modifiche salvate")
@@ -275,9 +338,7 @@ with tab_lista:
                             e_form = fc3.selectbox(
                                 "Formato", FORMS,
                                 index=FORMS.index(row['form']) if row['form'] in FORMS else len(FORMS) - 1)
-                            e_rating = st.select_slider(
-                                "Rating", options=RATING_OPTIONS,
-                                value=float(row['rating']) if pd.notna(row['rating']) else 7.0)
+                            e_rating = rating_select("Rating", current=row['rating'])
                             e_comment = st.text_area("Commento", value=row['comment'])
                             sc1, sc2, sc3 = st.columns(3)
                             e_status = sc1.selectbox(
@@ -293,15 +354,21 @@ with tab_lista:
                             cancel_edit = col_cancel.form_submit_button("Annulla")
 
                             if save_edit:
-                                bulk_update({rid: {
-                                    'brand': e_brand.strip(), 'name': e_name.strip(),
-                                    'form': e_form, 'rating': e_rating, 'comment': e_comment,
-                                    'status': e_status, 'watchlist': e_watchlist,
-                                    'bottle_candidate': e_bottle and e_status != 'Bottle',
-                                }})
-                                st.session_state[f"editing_{rid}"] = False
-                                st.toast("Modificato!")
-                                st.rerun()
+                                e_watchlist, err = check_rating_state(e_rating, e_status,
+                                                                      e_watchlist)
+                                if err:
+                                    st.error(err)
+                                else:
+                                    bulk_update({rid: {
+                                        'brand': e_brand.strip(), 'name': e_name.strip(),
+                                        'form': e_form, 'comment': e_comment,
+                                        'rating': np.nan if e_rating is None else e_rating,
+                                        'status': e_status, 'watchlist': e_watchlist,
+                                        'bottle_candidate': e_bottle and e_status != 'Bottle',
+                                    }})
+                                    st.session_state[f"editing_{rid}"] = False
+                                    st.toast("Modificato!")
+                                    st.rerun()
                             if cancel_edit:
                                 st.session_state[f"editing_{rid}"] = False
                                 st.rerun()
@@ -720,37 +787,45 @@ with tab_gestione:
 
     # ─── Aggiungi ─────────────────────────────────────────────────────────────
     with gtab_aggiungi:
-        with st.form("add_fragrance", clear_on_submit=True):
+        # Cleared by hand only after a successful submit, so a validation error
+        # does not wipe what was typed (clear_on_submit=True would).
+        with st.form("add_fragrance"):
             col1, col2 = st.columns(2)
             with col1:
-                new_brand = st.text_input("Brand *")
-                new_name = st.text_input("Nome *")
-                new_form = st.selectbox("Formato", FORMS)
+                new_brand = st.text_input("Brand *", key="add_brand")
+                new_name = st.text_input("Nome *", key="add_name")
+                new_form = st.selectbox("Formato", FORMS, key="add_form")
             with col2:
                 new_status = st.selectbox("Status", STATUS_VALUES,
                                           format_func=lambda x: x or "— Nessuno —",
-                                          help=STATUS_HELP)
+                                          help=STATUS_HELP, key="add_status")
                 wc1, wc2 = st.columns(2)
-                new_watchlist = wc1.checkbox("👁 Watchlist", help="Segnalibro, con qualsiasi status")
-                new_bottle = wc2.checkbox("⭐ Bottle candidate", help="Ignorato se Status = Bottle")
-                not_tried = st.checkbox("Non ancora provato (senza voto)")
-                new_rating = st.select_slider("Rating", options=RATING_OPTIONS, value=7.0)
+                new_watchlist = wc1.checkbox("👁 Watchlist", help="Segnalibro, con qualsiasi status",
+                                            key="add_watchlist")
+                new_bottle = wc2.checkbox("⭐ Bottle candidate", help="Ignorato se Status = Bottle",
+                                         key="add_bottle")
+                new_rating = rating_select("Rating", key="add_rating")
             new_comment = st.text_area("Commento",
-                                       placeholder="Impressioni, occasioni d'uso, durata…")
+                                       placeholder="Impressioni, occasioni d'uso, durata…",
+                                       key="add_comment")
             submitted = st.form_submit_button("➕ Aggiungi", type="primary")
 
             if submitted:
+                wl, rating_err = check_rating_state(new_rating, new_status, new_watchlist)
                 data = dict(brand=new_brand, name=new_name, form=new_form, status=new_status,
-                            watchlist=new_watchlist or not_tried,
-                            rating=None if not_tried else new_rating,
+                            watchlist=wl, rating=new_rating,
                             comment=new_comment, bottle_candidate=new_bottle)
                 if not new_brand.strip() or not new_name.strip():
                     st.error("Brand e nome sono obbligatori.")
+                elif rating_err:
+                    st.error(rating_err)
                 elif check_duplicate(new_brand, new_name, new_form):
                     st.session_state['pending_duplicate'] = data
+                    clear_add_form()
                     st.rerun()
                 else:
                     st.session_state['just_added'] = add_rating(**data)
+                    clear_add_form()
                     st.rerun()
 
         just = st.session_state.get('just_added')
