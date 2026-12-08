@@ -29,7 +29,7 @@ Each fragrance in the dataset is a bag of notes: top, middle, base, and main acc
 
 Fragrances you own bottles of pull the profile harder than samples; fragrances you've only wishlisted don't contribute at all. The Watchlist tag is a standalone bookmark — orthogonal to status — and can be set regardless of whether you own the fragrance.
 
-The profile tracks two additional dimensions beyond the main vector. **Top notes** are extracted from fragrances rated ≥ 8.0 and used as context when the LLM explains recommendations. **Avoid notes** come from fragrances rated ≤ 5.5 and become a penalty: similarity to the avoid vector is subtracted at 30% weight from every candidate's score. This means fragrances that smell like things you've already rated poorly get pushed down the list even if they share notes with things you love.
+The profile tracks two additional dimensions beyond the main vector. **Top notes** are extracted from fragrances rated ≥ 8.0 and used as context when the LLM explains recommendations. **Avoid notes** come from fragrances rated ≤ 6.0 and become a penalty: similarity to the avoid vector is subtracted at 30% weight from every candidate's score. This means fragrances that smell like things you've already rated poorly get pushed down the list even if they share notes with things you love.
 
 The profile drifts as you rate more fragrances. It doesn't average — it accumulates in proportion to intensity of preference.
 
@@ -65,7 +65,7 @@ The ownership model has three independent fields. **Status** (Bottle / Decant / 
 
 <!-- SCREENSHOT: Profilo tab showing stats, radar chart, and scatter plot -->
 
-**Scopri** has three modes behind one toggle — *Dal mio profilo*, *Simile a…*, *Esplora uno stile* — sharing the count, gender (Maschile + Unisex by default, matching the dataset's "for men" / "for women" / "for women and men" labels) and quality controls, plus a *Favorisci la nicchia* toggle: quality is then judged on average rating and brand reputation instead of review count, and the most-reviewed fragrances are down-weighted. Fragrances you rated 5.5 or lower only feed the avoid list, never the positive profile. Fragrances already in your list are excluded via confirmed matches plus fuzzy brand+name matching that tolerates spelling differences ("Memo" vs "Memo Paris", catalogue numbers like "02 L'Air du Desert Marocain"). Any result can be bookmarked to the watchlist with one click, notes included.
+**Scopri** has three modes behind one toggle — *Dal mio profilo*, *Simile a…*, *Esplora uno stile* — sharing the count, gender (Maschile + Unisex by default, matching the dataset's "for men" / "for women" / "for women and men" labels) and quality controls, plus a *Favorisci la nicchia* toggle: quality is then judged on average rating and brand reputation instead of review count, and the most-reviewed fragrances are down-weighted. Fragrances you rated 6.0 or lower only feed the avoid list, never the positive profile. Fragrances already in your list are excluded via confirmed matches plus fuzzy brand+name matching that tolerates spelling differences ("Memo" vs "Memo Paris", catalogue numbers like "02 L'Air du Desert Marocain"). Any result can be bookmarked to the watchlist with one click, notes included.
 
 *Dal mio profilo* uses the full personal vector; *Simile a…* builds a single-fragrance profile from one entry of your list. Clicking "Spiega perché" asks the LLM to explain the connection by referencing your actual favorites. Results and explanations are kept in session state so they survive any interaction.
 

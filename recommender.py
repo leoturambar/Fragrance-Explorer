@@ -5,8 +5,13 @@ from sklearn.metrics.pairwise import cosine_similarity
 from matcher import load_dataset, get_candidates
 
 
-# Ratings at or below this only feed the avoid vector (never the positive profile)
-AVOID_MAX_RATING = 5.5
+# Ratings at or below this only feed the avoid vector (never the positive profile).
+# 6.0 = "not liked", matching the Profilo charts (approved Dec 2026; was 5.5).
+AVOID_MAX_RATING = 6.0
+
+# Max times one fragrance's notes are repeated in the profile string. Finer than
+# the old ×3, which rounded 6.0, 6.5 and 7.0 to the same single repeat.
+PROFILE_REPEAT_SCALE = 10
 
 # How strongly "Favorisci la nicchia" down-weights popular fragrances (0-1)
 NICHE_STRENGTH = 0.5
@@ -89,7 +94,7 @@ def build_personal_profile(df_ratings: pd.DataFrame) -> dict:
         note_str = build_note_string(row)
         if not note_str.strip():
             continue
-        repeats = max(1, round(row['weight'] * 3))
+        repeats = max(1, round(row['weight'] * PROFILE_REPEAT_SCALE))
         weighted_parts.extend([note_str] * repeats)
 
     df_top = df[df['rating'] >= 8.0]
